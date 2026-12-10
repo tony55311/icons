@@ -88,7 +88,7 @@ def linen():
     p.inputs['Roughness'].default_value = 0.9
     return m
 
-GOLD = metal('gold', 'e6c27a')
+SILVER = metal('nickel', 'd2d2d0', 0.16)
 MATS = {
     'pingan': (pla('red_p', 'b0121a'), pla('yel_p', 'f7c600', 0.38)),
     'cai':    (pla('red_c', '9e0d14'), pla('yel_c', 'f5b800', 0.38)),
@@ -118,37 +118,55 @@ WOOD = wood()
 bpy.ops.mesh.primitive_plane_add(size=1200, location=(0, 0, -20))
 shelf = bpy.context.active_object; shelf.data.materials.append(WOOD)
 
-PEG_R, PEG_Z, Y_K = 3.5, 100.0, -12.0
-RS, WS = 10.5, 0.6      # split ring
-RJ, WJ = 3.3, 0.45      # jump ring
-layout = [('pingan', -60, 9), ('cai', 0, -6), ('yong', 57, 12)]
+PEG_R, PEG_Z, Y_K = 3.5, 112.0, -12.0
+# hardware matching the user's kit: split ring ~25 mm + 4-link chain + small end jump ring (nickel)
+RS, WS = 11.9, 0.6       # split ring (2 coils)
+LR, LW, LS = 1.9, 0.42, 1.5   # chain link: torus radius, wire radius, vertical stretch
+A = LS * (LR - LW)       # inner half-length of a link
+RE, WE = 2.9, 0.45       # end jump ring
+NLINK = 4
+
+def link(loc, plane, name):
+    # plane 'XZ' (faces camera) or 'YZ' (edge-on); stretched vertically
+    if plane == 'XZ':
+        o = torus(LR, LW, loc, (math.radians(90), 0, 0), SILVER, name); o.scale = (1, LS, 1)
+    else:
+        o = torus(LR, LW, loc, (0, math.radians(90), 0), SILVER, name); o.scale = (LS, 1, 1)
+    return o
+
+layout = [('pingan', -62, 9), ('cai', 0, -6), ('yong', 58, 12)]
 for name, X, yaw in layout:
     bpy.ops.mesh.primitive_cylinder_add(radius=PEG_R, depth=30, location=(X, WALL_Y - 15, PEG_Z), rotation=(math.radians(90), 0, 0))
     peg = bpy.context.active_object; peg.data.materials.append(WOOD)
     bv = peg.modifiers.new('b', 'BEVEL'); bv.width = 1.2; bv.segments = 4
     bpy.ops.object.shade_smooth()
-    cs = PEG_Z + PEG_R - (RS - WS)                  # split ring hangs on peg top
-    for dy in (-WS, WS):                            # two coils
-        torus(RS, WS, (X, Y_K + dy * 0.9, cs), (math.radians(90), 0, 0), GOLD, f'split_{name}')
-    z_sb = cs - RS
-    jcz = z_sb + WS - (RJ - WJ)                     # jump ring hangs on split ring bottom
+    cs = PEG_Z + PEG_R - (RS - WS)                  # split ring rests on peg
+    for dy in (-WS, WS):                            # two coils, ring plane XZ
+        torus(RS, WS, (X, Y_K + dy * 0.95, cs), (math.radians(90), 0, 0), SILVER, f'split_{name}')
+    z = (cs - RS) + WS - A                          # link 1 hangs on split-ring bottom wire
     piv = bpy.data.objects.new(f'piv_{name}', None); sc.collection.objects.link(piv)
-    piv.location = (X, Y_K, jcz); piv.rotation_euler = (0, 0, math.radians(yaw))
-    j = torus(RJ, WJ, (X, Y_K, jcz), (0, math.radians(90), 0), GOLD, f'jump_{name}')
+    piv.location = (X, Y_K, z + A); piv.rotation_euler = (0, 0, math.radians(yaw))
+    parts = []
+    for k in range(NLINK):                          # alternate YZ / XZ
+        parts.append(link((X, Y_K, z), 'YZ' if k % 2 == 0 else 'XZ', f'link{k}_{name}'))
+        if k < NLINK - 1: z -= 2 * A
+    ze = z - A - RE + WE                            # end ring (plane YZ) hangs on last link (XZ)
+    parts.append(torus(RE, WE, (X, Y_K, ze), (0, math.radians(90), 0), SILVER, f'end_{name}'))
     hx, hy = holes[name]['hole']; rh = holes[name]['r']
-    zh = jcz - RJ + WJ - rh                         # hole top rests on jump ring wire
+    zh = ze - RE + WE - rh                          # hole top rests on end ring wire
     for part, mat in zip(('base', 'yellow'), MATS[name]):
         o = load_stl(os.path.join(ROOT, f'{name}_{part}.stl'), mat)
         o.rotation_euler = (math.radians(90), 0, 0)
-        o.location = (X - hx, Y_K + 1.5, zh - hy)   # local (x,y,z) -> world (x, -z, y); centre plate on Y_K
+        o.location = (X - hx, Y_K + 1.5, zh - hy)   # local (x,y,z) -> world (x, -z, y)
+        parts.append(o)
+    for o in parts:
         o.parent = piv; o.matrix_parent_inverse = piv.matrix_world.inverted()
-    j.parent = piv; j.matrix_parent_inverse = piv.matrix_world.inverted()
 
 # ---- lights ----
 def area(loc, size, power, col='fff3e6'):
     bpy.ops.object.light_add(type='AREA', location=loc)
     l = bpy.context.active_object; l.data.size = size; l.data.energy = power; l.data.color = srgb(col)[:3]
-    d = Vector((0, Y_K, 60)) - l.location; l.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler(); return l
+    d = Vector((0, Y_K, 66)) - l.location; l.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler(); return l
 area((-220, -260, 260), 220, 3.2e6)             # soft key, upper left (window light)
 area((260, -200, 90), 260, 0.9e6, 'eef3ff')     # cool fill
 area((0, -60, 320), 120, 0.45e6)                 # top
@@ -159,9 +177,9 @@ world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.12
 # ---- camera ----
 cam_d = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam
 if SHOT == 'hero':
-    cam.location = (-70, -420, 110); tgt = Vector((0, Y_K, 66)); cam_d.lens = 85; focus = Vector((0, Y_K, 60))
+    cam.location = (-70, -430, 115); tgt = Vector((0, Y_K, 68)); cam_d.lens = 80; focus = Vector((0, Y_K, 60))
 else:  # close-up on 平安
-    cam.location = (-110, -190, 95); tgt = Vector((-58, Y_K, 62)); cam_d.lens = 100; focus = Vector((-60, Y_K, 60))
+    cam.location = (-115, -200, 100); tgt = Vector((-60, Y_K, 66)); cam_d.lens = 85; focus = Vector((-60, Y_K, 55))
 cam.rotation_euler = (tgt - cam.location).to_track_quat('-Z', 'Y').to_euler()
 cam_d.dof.use_dof = True; cam_d.dof.focus_distance = (focus - cam.location).length; cam_d.dof.aperture_fstop = 5.6 if SHOT == 'hero' else 4.0
 cam_d.clip_start = 1; cam_d.clip_end = 5000
