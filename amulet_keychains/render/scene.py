@@ -191,10 +191,14 @@ bg.inputs['Strength'].default_value = 0.12
 
 # ---- camera ----
 cam_d = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam
+XPOS = {n: x for n, x, _ in layout}
 if SHOT == 'hero':
     cam.location = (-70, -430, 115); tgt = Vector((0, Y_K, 68)); cam_d.lens = 80; focus = Vector((0, Y_K, 60))
-else:  # close-up on 平安
-    cam.location = (-160, -328, 81); tgt = Vector((-62, Y_K, 70)); cam_d.lens = 85; focus = Vector((-62, Y_K, 50))
+else:  # close-ups: 'close' (= 平安), 'close_pingan', 'close_cai', 'close_yong'
+    who = SHOT.split('_', 1)[1] if '_' in SHOT else 'pingan'
+    X = XPOS[who]
+    tgt = Vector((X, Y_K, 70)); cam.location = tgt + Vector((-98, -316, 11)); cam_d.lens = 85
+    focus = Vector((X, Y_K, 50))
 cam.rotation_euler = (tgt - cam.location).to_track_quat('-Z', 'Y').to_euler()
 cam_d.dof.use_dof = True; cam_d.dof.focus_distance = (focus - cam.location).length; cam_d.dof.aperture_fstop = 5.6 if SHOT == 'hero' else 4.0
 cam_d.clip_start = 1; cam_d.clip_end = 5000
