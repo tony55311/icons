@@ -17,8 +17,16 @@ def srgb(h):
     return tuple((v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c) + (1,)
 
 def node_mat(name):
-    m = bpy.data.materials.new(name); m.use_nodes = True
-    return m, m.node_tree.nodes, m.node_tree.links, m.node_tree.nodes['Principled BSDF']
+    m = bpy.data.materials.new(name)
+    try: m.use_nodes = True          # always on (deprecated) in Blender 5.x
+    except Exception: pass
+    N = m.node_tree.nodes
+    p = N.get('Principled BSDF')
+    if p is None:                     # make sure a Principled BSDF -> Output exists on any version
+        p = N.new('ShaderNodeBsdfPrincipled')
+        o = N.get('Material Output') or N.new('ShaderNodeOutputMaterial')
+        m.node_tree.links.new(p.outputs['BSDF'], o.inputs['Surface'])
+    return m, N, m.node_tree.links, p
 
 def pla(name, hexcol, rough=0.42):
     m, N, L, p = node_mat(name)
@@ -101,7 +109,7 @@ def load_stl(path, mat):
     o.data.materials.append(mat)
     for poly in o.data.polygons: poly.use_smooth = False
     bv = o.modifiers.new('bevel', 'BEVEL'); bv.width = 0.12; bv.segments = 2
-    bv.limit_method = 'ANGLE'; bv.angle_limit = math.radians(40); bv.harden_normals = False
+    bv.limit_method = 'ANGLE'; bv.angle_limit = math.radians(40)
     return o
 
 def torus(R, r, loc, rot, mat, name):
@@ -170,9 +178,16 @@ def area(loc, size, power, col='fff3e6'):
 area((-220, -260, 260), 220, 3.2e6)             # soft key, upper left (window light)
 area((260, -200, 90), 260, 0.9e6, 'eef3ff')     # cool fill
 area((0, -60, 320), 120, 0.45e6)                 # top
-world = bpy.data.worlds.new('w'); sc.world = world; world.use_nodes = True
-world.node_tree.nodes['Background'].inputs['Color'].default_value = srgb('f2ebe0')
-world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.12
+world = bpy.data.worlds.new('w'); sc.world = world
+try: world.use_nodes = True
+except Exception: pass
+bg = world.node_tree.nodes.get('Background')
+if bg is None:
+    bg = world.node_tree.nodes.new('ShaderNodeBackground')
+    wo = world.node_tree.nodes.get('World Output') or world.node_tree.nodes.new('ShaderNodeOutputWorld')
+    world.node_tree.links.new(bg.outputs['Background'], wo.inputs['Surface'])
+bg.inputs['Color'].default_value = srgb('f2ebe0')
+bg.inputs['Strength'].default_value = 0.12
 
 # ---- camera ----
 cam_d = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam
@@ -209,7 +224,10 @@ except Exception:
 print('device', sc.cycles.device, 'denoise', sc.cycles.use_denoising)
 sc.cycles.max_bounces = 8
 sc.render.resolution_x, sc.render.resolution_y = W, H
-sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
+sc.view_settings.view_transform = 'AgX'
+for lk in ('AgX - Medium High Contrast', 'Medium High Contrast'):   # look names differ across versions
+    try: sc.view_settings.look = lk; break
+    except Exception: pass
 sc.render.filepath = OUT; sc.render.image_settings.file_format = 'PNG'
 bpy.ops.render.render(write_still=True)
 print('RENDERED', OUT)
