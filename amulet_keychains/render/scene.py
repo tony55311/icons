@@ -186,7 +186,27 @@ cam_d.clip_start = 1; cam_d.clip_end = 5000
 
 # ---- render ----
 sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP
-sc.cycles.use_denoising = False   # apt build has no OIDN; denoise afterwards with OpenCV
+# use a GPU when one is available (OptiX/CUDA on NVIDIA, HIP on AMD, Metal on Mac, oneAPI on Intel)
+try:
+    cp = bpy.context.preferences.addons['cycles'].preferences
+    for t in ('OPTIX', 'CUDA', 'HIP', 'METAL', 'ONEAPI'):
+        try:
+            cp.compute_device_type = t; cp.get_devices()
+        except Exception:
+            continue
+        devs = [d for d in cp.devices if d.type == t]
+        if devs:
+            for d in cp.devices: d.use = (d.type == t)
+            sc.cycles.device = 'GPU'; print('GPU:', t, [d.name for d in devs]); break
+except Exception as e:
+    print('GPU setup skipped:', e)
+# official Blender builds ship OpenImageDenoise; the Ubuntu apt build does not
+try:
+    sc.cycles.use_denoising = True; sc.cycles.denoiser = 'OPENIMAGEDENOISE'
+    if not getattr(bpy.app.build_options, 'openimagedenoise', True): raise RuntimeError
+except Exception:
+    sc.cycles.use_denoising = False
+print('device', sc.cycles.device, 'denoise', sc.cycles.use_denoising)
 sc.cycles.max_bounces = 8
 sc.render.resolution_x, sc.render.resolution_y = W, H
 sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
