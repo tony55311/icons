@@ -1,0 +1,177 @@
+"""Blender (4.0) product render: 3 amulet keychains hanging from wooden wall pegs.
+run: blender -b -P scene.py -- OUT.png [W H SAMPLES] [shot]   (units: 1 BU = 1 mm)"""
+import bpy, sys, json, math, os
+from mathutils import Vector, Euler
+
+argv = sys.argv[sys.argv.index('--') + 1:]
+OUT = argv[0]; W = int(argv[1]) if len(argv) > 1 else 1500; H = int(argv[2]) if len(argv) > 2 else 1000
+SPP = int(argv[3]) if len(argv) > 3 else 128; SHOT = argv[4] if len(argv) > 4 else 'hero'
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
+holes = json.load(open(os.path.join(HERE, 'holes.json')))
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+
+def srgb(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple((v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for v in c) + (1,)
+
+def node_mat(name):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    return m, m.node_tree.nodes, m.node_tree.links, m.node_tree.nodes['Principled BSDF']
+
+def pla(name, hexcol, rough=0.42):
+    m, N, L, p = node_mat(name)
+    p.inputs['Base Color'].default_value = srgb(hexcol)
+    p.inputs['Roughness'].default_value = rough
+    p.inputs['Subsurface Weight'].default_value = 0.08
+    p.inputs['Subsurface Radius'].default_value = (0.6, 0.35, 0.25)
+    p.inputs['Subsurface Scale'].default_value = 0.5
+    tc = N.new('ShaderNodeTexCoord')
+    # layer lines (0.16 mm) on the side walls: bands along local Z
+    w = N.new('ShaderNodeTexWave'); w.wave_type = 'BANDS'; w.bands_direction = 'Z'
+    w.inputs['Scale'].default_value = 2 * math.pi / (10 * 0.16) / (2 * math.pi) * (2 * math.pi)  # ~3.93
+    w.inputs['Distortion'].default_value = 0.4
+    L.new(tc.outputs['Object'], w.inputs['Vector'])
+    # top-surface infill lines at 45 deg
+    mp = N.new('ShaderNodeMapping'); mp.inputs['Rotation'].default_value = (0, 0, math.radians(45))
+    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    w2 = N.new('ShaderNodeTexWave'); w2.wave_type = 'BANDS'; w2.bands_direction = 'X'
+    w2.inputs['Scale'].default_value = 1.5
+    L.new(mp.outputs['Vector'], w2.inputs['Vector'])
+    nz = N.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 3.0
+    L.new(tc.outputs['Object'], nz.inputs['Vector'])
+    mix = N.new('ShaderNodeMath'); mix.operation = 'ADD'
+    L.new(w.outputs['Fac'], mix.inputs[0])
+    m2 = N.new('ShaderNodeMath'); m2.operation = 'MULTIPLY'; m2.inputs[1].default_value = 0.35
+    L.new(w2.outputs['Fac'], m2.inputs[0]); L.new(m2.outputs[0], mix.inputs[1])
+    mix2 = N.new('ShaderNodeMath'); mix2.operation = 'ADD'
+    L.new(mix.outputs[0], mix2.inputs[0]); L.new(nz.outputs['Fac'], mix2.inputs[1])
+    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = 0.12; bump.inputs['Distance'].default_value = 0.02
+    L.new(mix2.outputs[0], bump.inputs['Height']); L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    return m
+
+def metal(name, hexcol, rough=0.22):
+    m, N, L, p = node_mat(name)
+    p.inputs['Base Color'].default_value = srgb(hexcol); p.inputs['Metallic'].default_value = 1.0
+    p.inputs['Roughness'].default_value = rough
+    return m
+
+def wood():
+    m, N, L, p = node_mat('wood')
+    tc = N.new('ShaderNodeTexCoord')
+    mp = N.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1, 0.15, 1)
+    L.new(tc.outputs['Object'], mp.inputs['Vector'])
+    wv = N.new('ShaderNodeTexWave'); wv.wave_type = 'RINGS'; wv.inputs['Scale'].default_value = 0.08
+    wv.inputs['Distortion'].default_value = 6; wv.inputs['Detail'].default_value = 4
+    L.new(mp.outputs['Vector'], wv.inputs['Vector'])
+    cr = N.new('ShaderNodeValToRGB')
+    cr.color_ramp.elements[0].color = srgb('8a5a34'); cr.color_ramp.elements[1].color = srgb('c99a6a')
+    L.new(wv.outputs['Fac'], cr.inputs['Fac']); L.new(cr.outputs['Color'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.55
+    return m
+
+def linen():
+    m, N, L, p = node_mat('linen')
+    tc = N.new('ShaderNodeTexCoord')
+    a = N.new('ShaderNodeTexWave'); a.bands_direction = 'X'; a.inputs['Scale'].default_value = 0.9; a.inputs['Distortion'].default_value = 1.5
+    b = N.new('ShaderNodeTexWave'); b.bands_direction = 'Z'; b.inputs['Scale'].default_value = 0.9; b.inputs['Distortion'].default_value = 1.5
+    for t in (a, b): L.new(tc.outputs['Object'], t.inputs['Vector'])
+    nz = N.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 0.05; nz.inputs['Detail'].default_value = 6
+    L.new(tc.outputs['Object'], nz.inputs['Vector'])
+    ad = N.new('ShaderNodeMath'); ad.operation = 'ADD'; L.new(a.outputs['Fac'], ad.inputs[0]); L.new(b.outputs['Fac'], ad.inputs[1])
+    bump = N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value = 0.12; bump.inputs['Distance'].default_value = 0.15
+    L.new(ad.outputs[0], bump.inputs['Height']); L.new(bump.outputs['Normal'], p.inputs['Normal'])
+    cr = N.new('ShaderNodeValToRGB')
+    cr.color_ramp.elements[0].color = srgb('ddd5c8'); cr.color_ramp.elements[1].color = srgb('efe9df')
+    L.new(nz.outputs['Fac'], cr.inputs['Fac']); L.new(cr.outputs['Color'], p.inputs['Base Color'])
+    p.inputs['Roughness'].default_value = 0.9
+    return m
+
+GOLD = metal('gold', 'e6c27a')
+MATS = {
+    'pingan': (pla('red_p', 'b0121a'), pla('yel_p', 'f7c600', 0.38)),
+    'cai':    (pla('red_c', '9e0d14'), pla('yel_c', 'f5b800', 0.38)),
+    'yong':   (pla('blk_y', '141414', 0.35), pla('yel_y', 'ffe100', 0.38)),
+}
+
+def load_stl(path, mat):
+    bpy.ops.wm.stl_import(filepath=path)
+    o = bpy.context.selected_objects[0]
+    o.data.materials.append(mat)
+    for poly in o.data.polygons: poly.use_smooth = False
+    bv = o.modifiers.new('bevel', 'BEVEL'); bv.width = 0.12; bv.segments = 2
+    bv.limit_method = 'ANGLE'; bv.angle_limit = math.radians(40); bv.harden_normals = False
+    return o
+
+def torus(R, r, loc, rot, mat, name):
+    bpy.ops.mesh.primitive_torus_add(major_radius=R, minor_radius=r, major_segments=96, minor_segments=24,
+                                     location=loc, rotation=rot)
+    o = bpy.context.active_object; o.name = name; o.data.materials.append(mat)
+    bpy.ops.object.shade_smooth(); return o
+
+# ---- environment ----
+WALL_Y = 6.0
+bpy.ops.mesh.primitive_plane_add(size=1200, location=(0, WALL_Y, 0), rotation=(math.radians(90), 0, 0))
+wall = bpy.context.active_object; wall.data.materials.append(linen())
+WOOD = wood()
+bpy.ops.mesh.primitive_plane_add(size=1200, location=(0, 0, -20))
+shelf = bpy.context.active_object; shelf.data.materials.append(WOOD)
+
+PEG_R, PEG_Z, Y_K = 3.5, 100.0, -12.0
+RS, WS = 10.5, 0.6      # split ring
+RJ, WJ = 3.3, 0.45      # jump ring
+layout = [('pingan', -60, 9), ('cai', 0, -6), ('yong', 57, 12)]
+for name, X, yaw in layout:
+    bpy.ops.mesh.primitive_cylinder_add(radius=PEG_R, depth=30, location=(X, WALL_Y - 15, PEG_Z), rotation=(math.radians(90), 0, 0))
+    peg = bpy.context.active_object; peg.data.materials.append(WOOD)
+    bv = peg.modifiers.new('b', 'BEVEL'); bv.width = 1.2; bv.segments = 4
+    bpy.ops.object.shade_smooth()
+    cs = PEG_Z + PEG_R - (RS - WS)                  # split ring hangs on peg top
+    for dy in (-WS, WS):                            # two coils
+        torus(RS, WS, (X, Y_K + dy * 0.9, cs), (math.radians(90), 0, 0), GOLD, f'split_{name}')
+    z_sb = cs - RS
+    jcz = z_sb + WS - (RJ - WJ)                     # jump ring hangs on split ring bottom
+    piv = bpy.data.objects.new(f'piv_{name}', None); sc.collection.objects.link(piv)
+    piv.location = (X, Y_K, jcz); piv.rotation_euler = (0, 0, math.radians(yaw))
+    j = torus(RJ, WJ, (X, Y_K, jcz), (0, math.radians(90), 0), GOLD, f'jump_{name}')
+    hx, hy = holes[name]['hole']; rh = holes[name]['r']
+    zh = jcz - RJ + WJ - rh                         # hole top rests on jump ring wire
+    for part, mat in zip(('base', 'yellow'), MATS[name]):
+        o = load_stl(os.path.join(ROOT, f'{name}_{part}.stl'), mat)
+        o.rotation_euler = (math.radians(90), 0, 0)
+        o.location = (X - hx, Y_K + 1.5, zh - hy)   # local (x,y,z) -> world (x, -z, y); centre plate on Y_K
+        o.parent = piv; o.matrix_parent_inverse = piv.matrix_world.inverted()
+    j.parent = piv; j.matrix_parent_inverse = piv.matrix_world.inverted()
+
+# ---- lights ----
+def area(loc, size, power, col='fff3e6'):
+    bpy.ops.object.light_add(type='AREA', location=loc)
+    l = bpy.context.active_object; l.data.size = size; l.data.energy = power; l.data.color = srgb(col)[:3]
+    d = Vector((0, Y_K, 60)) - l.location; l.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler(); return l
+area((-220, -260, 260), 220, 3.2e6)             # soft key, upper left (window light)
+area((260, -200, 90), 260, 0.9e6, 'eef3ff')     # cool fill
+area((0, -60, 320), 120, 0.45e6)                 # top
+world = bpy.data.worlds.new('w'); sc.world = world; world.use_nodes = True
+world.node_tree.nodes['Background'].inputs['Color'].default_value = srgb('f2ebe0')
+world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.12
+
+# ---- camera ----
+cam_d = bpy.data.cameras.new('cam'); cam = bpy.data.objects.new('cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam
+if SHOT == 'hero':
+    cam.location = (-70, -420, 110); tgt = Vector((0, Y_K, 66)); cam_d.lens = 85; focus = Vector((0, Y_K, 60))
+else:  # close-up on 平安
+    cam.location = (-110, -190, 95); tgt = Vector((-58, Y_K, 62)); cam_d.lens = 100; focus = Vector((-60, Y_K, 60))
+cam.rotation_euler = (tgt - cam.location).to_track_quat('-Z', 'Y').to_euler()
+cam_d.dof.use_dof = True; cam_d.dof.focus_distance = (focus - cam.location).length; cam_d.dof.aperture_fstop = 5.6 if SHOT == 'hero' else 4.0
+cam_d.clip_start = 1; cam_d.clip_end = 5000
+
+# ---- render ----
+sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP
+sc.cycles.use_denoising = False   # apt build has no OIDN; denoise afterwards with OpenCV
+sc.cycles.max_bounces = 8
+sc.render.resolution_x, sc.render.resolution_y = W, H
+sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
+sc.render.filepath = OUT; sc.render.image_settings.file_format = 'PNG'
+bpy.ops.render.render(write_still=True)
+print('RENDERED', OUT)
