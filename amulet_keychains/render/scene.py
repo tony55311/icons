@@ -143,7 +143,9 @@ def link(loc, plane, name):
     return o
 
 layout = [('pingan', -62, 9), ('cai', 0, -6), ('yong', 58, 12)]
+SOLO = (SHOT.split('_', 1)[1] if '_' in SHOT else 'pingan') if SHOT.startswith('close') else None
 for name, X, yaw in layout:
+    if SOLO and name != SOLO: continue          # close-ups show a single keychain
     bpy.ops.mesh.primitive_cylinder_add(radius=PEG_R, depth=30, location=(X, WALL_Y - 15, PEG_Z), rotation=(math.radians(90), 0, 0))
     peg = bpy.context.active_object; peg.data.materials.append(WOOD)
     bv = peg.modifiers.new('b', 'BEVEL'); bv.width = 1.2; bv.segments = 4
